@@ -1,0 +1,773 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RANKS — Voxel Tank Battle</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #101418; }
+    canvas { display: block; }
+
+    #hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      color: #eaf2ff;
+      font-family: Arial, Helvetica, sans-serif;
+      text-shadow: 0 2px 4px rgba(0,0,0,.7);
+    }
+
+    .top {
+      position: absolute;
+      top: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      text-align: center;
+    }
+
+    .timer { font-size: 28px; font-weight: 800; letter-spacing: 2px; }
+    .objective { font-size: 12px; opacity: .8; margin-top: 3px; }
+
+    .score {
+      position: absolute;
+      top: 16px;
+      left: 18px;
+      font-size: 18px;
+      font-weight: 800;
+    }
+
+    .enemy-score {
+      position: absolute;
+      top: 16px;
+      right: 18px;
+      font-size: 18px;
+      font-weight: 800;
+      color: #ff6b6b;
+    }
+
+    .bottom-left {
+      position: absolute;
+      left: 18px;
+      bottom: 18px;
+      width: min(360px, 46vw);
+    }
+
+    .bar-label { font-size: 11px; letter-spacing: 1px; opacity: .8; margin-bottom: 4px; }
+    .bar {
+      height: 10px;
+      background: rgba(255,255,255,.15);
+      border-radius: 6px;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .bar > div { height: 100%; width: 100%; transition: width .15s linear; }
+    #hp-fill { background: linear-gradient(90deg,#41e0a4,#28c76f); }
+    #ammo-fill { background: linear-gradient(90deg,#ffd166,#ff9f43); }
+
+    .controls {
+      position: absolute;
+      right: 18px;
+      bottom: 18px;
+      font-size: 11px;
+      opacity: .75;
+      text-align: right;
+      line-height: 1.7;
+    }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: rgba(8,12,16,.82);
+      color: #eaf2ff;
+      font-family: Arial, Helvetica, sans-serif;
+      text-align: center;
+      z-index: 10;
+    }
+
+    #overlay.hidden { display: none; }
+
+    .panel {
+      background: rgba(18,24,30,.95);
+      border: 1px solid rgba(120,180,255,.25);
+      border-radius: 18px;
+      padding: 34px 42px;
+      max-width: 520px;
+      box-shadow: 0 20px 60px rgba(0,0,0,.55);
+    }
+
+    h1 {
+      font-size: 46px;
+      letter-spacing: 8px;
+      color: #59d4ff;
+      margin-bottom: 8px;
+    }
+
+    p { opacity: .8; margin-bottom: 22px; line-height: 1.6; }
+
+    button {
+      pointer-events: auto;
+      border: 0;
+      border-radius: 12px;
+      padding: 14px 30px;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 2px;
+      cursor: pointer;
+      background: linear-gradient(135deg,#28c7ff,#1b6dff);
+      color: white;
+      box-shadow: 0 8px 24px rgba(40,150,255,.35);
+    }
+
+    button:hover { filter: brightness(1.12); }
+
+    #result-title { font-size: 42px; margin-bottom: 10px; }
+    #result-stats { font-size: 15px; margin-bottom: 24px; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="top">
+      <div class="timer" id="timer">02:00</div>
+      <div class="objective">PROTECT YOUR HQ — DESTROY THE ENEMY HQ</div>
+    </div>
+
+    <div class="score">YOU <span id="player-kills">0</span></div>
+    <div class="enemy-score"><span id="enemy-kills">0</span> ENEMY</div>
+
+    <div class="bottom-left">
+      <div class="bar-label">HULL</div>
+      <div class="bar"><div id="hp-fill"></div></div>
+      <div class="bar-label">SHELL COOLDOWN</div>
+      <div class="bar"><div id="ammo-fill"></div></div>
+    </div>
+
+    <div class="controls">
+      WASD / ARROWS — MOVE<br />
+      SPACE — FIRE<br />
+      R — RESTART
+    </div>
+  </div>
+
+  <div id="overlay">
+    <div class="panel">
+      <h1>RANKS</h1>
+      <p>
+        A voxel tank battle inspired by classic arena combat.<br />
+        Destroy enemy tanks and protect your HQ.
+      </p>
+      <button id="start-button">START BATTLE</button>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    const GRID = 20;
+    const CELL = 1;
+    const HALF = (GRID * CELL) / 2;
+
+    const canvas = document.createElement('canvas');
+    document.body.prepend(canvas);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true
+    });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0d1218);
+    scene.fog = new THREE.Fog(0x0d1218, 28, 52);
+
+    const camera = new THREE.PerspectiveCamera(
+      48,
+      innerWidth / innerHeight,
+      0.1,
+      120
+    );
+
+    const sun = new THREE.DirectionalLight(0xffffff, 2.1);
+    sun.position.set(10, 18, 8);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -18;
+    sun.shadow.camera.right = 18;
+    sun.shadow.camera.top = 18;
+    sun.shadow.camera.bottom = -18;
+    scene.add(sun);
+
+    scene.add(new THREE.HemisphereLight(0x9fd8ff, 0x202830, 1.1));
+
+    const materials = {
+      floor: new THREE.MeshLambertMaterial({ color: 0x2e3b46 }),
+      steel: new THREE.MeshLambertMaterial({ color: 0x4a5560 }),
+      brick: new THREE.MeshLambertMaterial({ color: 0xb25b3c }),
+      player: new THREE.MeshLambertMaterial({ color: 0x28c7ff }),
+      enemy: new THREE.MeshLambertMaterial({ color: 0xd93b4a }),
+      dark: new THREE.MeshLambertMaterial({ color: 0x1b232a }),
+      bulletPlayer: new THREE.MeshBasicMaterial({ color: 0x8ff6ff }),
+      bulletEnemy: new THREE.MeshBasicMaterial({ color: 0xffb199 }),
+      hqPlayer: new THREE.MeshLambertMaterial({ color: 0x2ee6a8 }),
+      hqEnemy: new THREE.MeshLambertMaterial({ color: 0xff5f5f })
+    };
+
+    const floorGeo = new THREE.BoxGeometry(CELL, 0.2, CELL);
+    const wallGeo = new THREE.BoxGeometry(CELL, 1, CELL);
+    const bulletGeo = new THREE.BoxGeometry(0.18, 0.18, 0.55);
+    const tankHullGeo = new THREE.BoxGeometry(0.82, 0.45, 1.05);
+    const turretGeo = new THREE.BoxGeometry(0.55, 0.35, 0.62);
+    const barrelGeo = new THREE.BoxGeometry(0.14, 0.14, 0.75);
+    const treadGeo = new THREE.BoxGeometry(0.2, 0.28, 1.05);
+    const hqGeo = new THREE.BoxGeometry(1.7, 1.5, 1.7);
+
+    const floor = new THREE.InstancedMesh(floorGeo, materials.floor, GRID * GRID);
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    let floorIndex = 0;
+    const matrix = new THREE.Matrix4();
+
+    for (let x = 0; x < GRID; x++) {
+      for (let z = 0; z < GRID; z++) {
+        matrix.setPosition(
+          x * CELL - HALF + CELL / 2,
+          -0.1,
+          z * CELL - HALF + CELL / 2
+        );
+        floor.setMatrixAt(floorIndex++, matrix);
+      }
+    }
+
+    const grid = [];
+    const wallMeshes = new Map();
+
+    const map = [
+      'SSSSSSSSSSSSSSSSSSSS',
+      'S..................S',
+      'S..BB..........BB..S',
+      'S..BB....P.....BB..S',
+      'S..................S',
+      'S.....B......B.....S',
+      'S.....B..H...B.....S',
+      'S.....B......B.....S',
+      'S..................S',
+      'S..BB....E.....BB..S',
+      'S..BB..........BB..S',
+      'SSSSSSSSSSSSSSSSSSSS'
+    ];
+
+    const playerSpawn = new THREE.Vector2(10, 3);
+    const enemySpawn = new THREE.Vector2(10, 9);
+    const playerHQ = new THREE.Vector2(10, 6);
+    const enemyHQ = new THREE.Vector2(10, 6);
+
+    function buildArena() {
+      for (const mesh of wallMeshes.values()) {
+        scene.remove(mesh);
+      }
+      wallMeshes.clear();
+      grid.length = 0;
+
+      for (let z = 0; z < map.length; z++) {
+        grid[z] = [];
+
+        for (let x = 0; x < GRID; x++) {
+          const char = map[z][x] ?? '.';
+          grid[z][x] = char === 'B' ? 'brick' : char === 'S' ? 'steel' : 'empty';
+
+          if (char === 'B' || char === 'S') {
+            const mesh = new THREE.Mesh(wallGeo, materials[char === 'B' ? 'brick' : 'steel']);
+            mesh.position.set(
+              x * CELL - HALF + CELL / 2,
+              0.5,
+              z * CELL - HALF + CELL / 2
+            );
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+            wallMeshes.set(`${x},${z}`, mesh);
+          }
+        }
+      }
+
+      createHQ(playerHQ, materials.hqPlayer);
+      createHQ(enemyHQ, materials.hqEnemy);
+    }
+
+    function createHQ(position, material) {
+      const hq = new THREE.Mesh(hqGeo, material);
+      hq.position.set(
+        position.x * CELL - HALF + CELL / 2,
+        0.75,
+        position.y * CELL - HALF + CELL / 2
+      );
+      hq.castShadow = true;
+      scene.add(hq);
+      return hq;
+    }
+
+    function createTank(color, position) {
+      const group = new THREE.Group();
+
+      const hull = new THREE.Mesh(tankHullGeo, color);
+      hull.position.y = 0.42;
+      hull.castShadow = true;
+      group.add(hull);
+
+      const turret = new THREE.Mesh(turretGeo, materials.dark);
+      turret.position.set(0, 0.78, -0.05);
+      turret.castShadow = true;
+      group.add(turret);
+
+      const barrel = new THREE.Mesh(barrelGeo, materials.dark);
+      barrel.position.set(0, 0.78, -0.55);
+      group.add(barrel);
+
+      for (const side of [-0.42, 0.42]) {
+        const tread = new THREE.Mesh(treadGeo, materials.dark);
+        tread.position.set(side, 0.18, 0);
+        tread.castShadow = true;
+        group.add(tread);
+      }
+
+      group.position.set(
+        position.x * CELL - HALF + CELL / 2,
+        0,
+        position.y * CELL - HALF + CELL / 2
+      );
+
+      scene.add(group);
+      return group;
+    }
+
+    const player = createTank(materials.player, playerSpawn);
+    player.rotation.y = Math.PI;
+
+    const enemies = [];
+    const enemyPositions = [
+      new THREE.Vector2(6, 9),
+      new THREE.Vector2(10, 9),
+      new THREE.Vector2(14, 9)
+    ];
+
+    for (const position of enemyPositions) {
+      const tank = createTank(materials.enemy, position);
+      tank.rotation.y = 0;
+      enemies.push({
+        mesh: tank,
+        cooldown: 0,
+        direction: new THREE.Vector2(0, -1),
+        moveTimer: 0
+      });
+    }
+
+    const bullets = [];
+    const bulletPool = [];
+
+    function spawnBullet(owner, position, direction) {
+      let bullet = bulletPool.pop();
+
+      if (!bullet) {
+        bullet = new THREE.Mesh(bulletGeo, materials.bulletPlayer);
+        scene.add(bullet);
+      }
+
+      bullet.material = owner === 'player'
+        ? materials.bulletPlayer
+        : materials.bulletEnemy;
+
+      bullet.position.copy(position);
+      bullet.visible = true;
+
+      bullets.push({
+        mesh: bullet,
+        owner,
+        direction: direction.clone().normalize(),
+        life: 2.2
+      });
+    }
+
+    function recycleBullet(index) {
+      const bullet = bullets[index];
+      bullet.mesh.visible = false;
+      bulletPool.push(bullet.mesh);
+      bullets.splice(index, 1);
+    }
+
+    function isBlocked(x, z) {
+      if (x < 0 || z < 0 || x >= GRID || z >= map.length) return true;
+      return grid[z][x] !== 'empty';
+    }
+
+    function worldToGrid(position) {
+      return new THREE.Vector2(
+        Math.floor((position.x + HALF) / CELL),
+        Math.floor((position.z + HALF) / CELL)
+      );
+    }
+
+    function gridToWorld(cell) {
+      return new THREE.Vector3(
+        cell.x * CELL - HALF + CELL / 2,
+        0,
+        cell.y * CELL - HALF + CELL / 2
+      );
+    }
+
+    const keys = new Set();
+    const playerState = {
+      cell: playerSpawn.clone(),
+      target: playerSpawn.clone(),
+      direction: new THREE.Vector2(0, -1),
+      cooldown: 0,
+      moving: false
+    };
+
+    addEventListener('keydown', event => {
+      keys.add(event.code);
+
+      if (event.code === 'KeyR') {
+        restart();
+      }
+    });
+
+    addEventListener('keyup', event => keys.delete(event.code));
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const hud = {
+      timer: document.querySelector('#timer'),
+      hp: document.querySelector('#hp-fill'),
+      ammo: document.querySelector('#ammo-fill'),
+      playerKills: document.querySelector('#player-kills'),
+      enemyKills: document.querySelector('#enemy-kills'),
+      overlay: document.querySelector('#overlay'),
+      startButton: document.querySelector('#start-button'),
+      resultTitle: document.querySelector('#result-title'),
+      resultStats: document.querySelector('#result-stats')
+    };
+
+    let matchTime = 120;
+    let playerKills = 0;
+    let enemyKills = 0;
+    let playerHP = 100;
+    let running = false;
+
+    hud.startButton.addEventListener('click', () => {
+      hud.overlay.classList.add('hidden');
+      restart();
+    });
+
+    function restart() {
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        recycleBullet(i);
+      }
+
+      matchTime = 120;
+      playerKills = 0;
+      enemyKills = 0;
+      playerHP = 100;
+
+      playerState.cell.copy(playerSpawn);
+      playerState.target.copy(playerSpawn);
+      playerState.direction.set(0, -1);
+      playerState.cooldown = 0;
+      player.position.copy(gridToWorld(playerSpawn));
+      player.rotation.y = Math.PI;
+
+      enemies.forEach((enemy, index) => {
+        enemy.mesh.position.copy(gridToWorld(enemyPositions[index]));
+        enemy.cooldown = 0;
+        enemy.moveTimer = 0;
+      });
+
+      buildArena();
+      running = true;
+    }
+
+    function moveTank(tank, cell, direction) {
+      const next = cell.clone().add(direction);
+
+      if (isBlocked(Math.round(next.x), Math.round(next.y))) {
+        return false;
+      }
+
+      cell.copy(next);
+      return true;
+    }
+
+    function updatePlayer(delta) {
+      const forward = keys.has('KeyW') || keys.has('ArrowUp');
+      const back = keys.has('KeyS') || keys.has('ArrowDown');
+      const left = keys.has('KeyA') || keys.has('ArrowLeft');
+      const right = keys.has('KeyD') || keys.has('ArrowRight');
+
+      let direction = null;
+
+      if (forward) direction = new THREE.Vector2(0, -1);
+      else if (back) direction = new THREE.Vector2(0, 1);
+      else if (left) direction = new THREE.Vector2(-1, 0);
+      else if (right) direction = new THREE.Vector2(1, 0);
+
+      if (direction) {
+        playerState.direction.copy(direction);
+
+        const targetRotation = Math.atan2(direction.x, direction.y);
+        player.rotation.y = targetRotation;
+
+        if (!playerState.moving) {
+          if (moveTank(player, playerState.cell, direction)) {
+            playerState.moving = true;
+          }
+        }
+      }
+
+      const targetPosition = gridToWorld(playerState.cell);
+      player.position.lerp(targetPosition, Math.min(1, delta * 12));
+
+      if (player.position.distanceTo(targetPosition) < 0.04) {
+        player.position.copy(targetPosition);
+        playerState.moving = false;
+      }
+
+      playerState.cooldown = Math.max(0, playerState.cooldown - delta);
+
+      if (keys.has('Space') && playerState.cooldown <= 0) {
+        const muzzle = player.position.clone();
+        muzzle.y = 0.78;
+        muzzle.x += playerState.direction.x * 0.7;
+        muzzle.z += playerState.direction.y * 0.7;
+
+        spawnBullet('player', muzzle, new THREE.Vector2(
+          playerState.direction.x,
+          playerState.direction.y
+        ));
+
+        playerState.cooldown = 0.55;
+      }
+    }
+
+    function updateEnemies(delta) {
+      for (const enemy of enemies) {
+        enemy.cooldown = Math.max(0, enemy.cooldown - delta);
+        enemy.moveTimer -= delta;
+
+        const cell = worldToGrid(enemy.mesh.position);
+        const toPlayer = playerState.cell.clone().sub(cell);
+        const distance = toPlayer.length();
+
+        let direction;
+
+        if (distance < 8) {
+          direction = new THREE.Vector2(
+            Math.sign(toPlayer.x),
+            Math.sign(toPlayer.y)
+          );
+
+          if (Math.abs(toPlayer.x) > Math.abs(toPlayer.y)) {
+            direction.y = 0;
+          } else {
+            direction.x = 0;
+          }
+        } else {
+          if (enemy.moveTimer <= 0) {
+            const options = [
+              new THREE.Vector2(0, -1),
+              new THREE.Vector2(0, 1),
+              new THREE.Vector2(-1, 0),
+              new THREE.Vector2(1, 0)
+            ];
+            enemy.direction.copy(
+              options[Math.floor(Math.random() * options.length)]
+            );
+            enemy.moveTimer = 0.8 + Math.random() * 1.4;
+          }
+
+          direction = enemy.direction;
+        }
+
+        if (!isBlocked(cell.x + direction.x, cell.y + direction.y)) {
+          const target = gridToWorld(cell.clone().add(direction));
+          enemy.mesh.position.lerp(target, Math.min(1, delta * 5));
+          enemy.mesh.rotation.y = Math.atan2(direction.x, direction.y);
+        }
+
+        if (enemy.cooldown <= 0 && distance < 12) {
+          const muzzle = enemy.mesh.position.clone();
+          muzzle.y = 0.78;
+          muzzle.x += direction.x * 0.7;
+          muzzle.z += direction.y * 0.7;
+
+          spawnBullet('enemy', muzzle, direction);
+          enemy.cooldown = 0.9 + Math.random() * 0.5;
+        }
+      }
+    }
+
+    function updateBullets(delta) {
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const bullet = bullets[i];
+        bullet.mesh.position.x += bullet.direction.x * delta * 14;
+        bullet.mesh.position.z += bullet.direction.y * delta * 14;
+        bullet.mesh.rotation.y = Math.atan2(
+          bullet.direction.x,
+          bullet.direction.y
+        );
+
+        bullet.life -= delta;
+
+        const cell = worldToGrid(bullet.mesh.position);
+
+        if (
+          bullet.life <= 0 ||
+          isBlocked(Math.round(cell.x), Math.round(cell.y))
+        ) {
+          if (
+            grid[Math.round(cell.y)]?.[Math.round(cell.x)] === 'brick'
+          ) {
+            grid[Math.round(cell.y)][Math.round(cell.x)] = 'empty';
+
+            const key = `${Math.round(cell.x)},${Math.round(cell.y)}`;
+            const wall = wallMeshes.get(key);
+
+            if (wall) {
+              scene.remove(wall);
+              wallMeshes.delete(key);
+            }
+          }
+
+          recycleBullet(i);
+          continue;
+        }
+
+        const hitPlayer =
+          bullet.owner === 'enemy' &&
+          bullet.mesh.position.distanceTo(player.position) < 0.8;
+
+        if (hitPlayer) {
+          playerHP = Math.max(0, playerHP - 18);
+          recycleBullet(i);
+
+          if (playerHP <= 0) {
+            endMatch(false);
+          }
+
+          continue;
+        }
+
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const enemy = enemies[j];
+
+          if (
+            bullet.owner === 'player' &&
+            bullet.mesh.position.distanceTo(enemy.mesh.position) < 0.85
+          ) {
+            scene.remove(enemy.mesh);
+            enemies.splice(j, 1);
+            playerKills++;
+            recycleBullet(i);
+
+            if (enemies.length === 0) {
+              endMatch(true);
+            }
+
+            break;
+          }
+        }
+      }
+    }
+
+    function endMatch(playerWon) {
+      running = false;
+
+      hud.overlay.classList.remove('hidden');
+      hud.resultTitle = hud.resultTitle || document.createElement('h1');
+      hud.resultTitle.id = 'result-title';
+      hud.resultTitle.textContent = playerWon ? 'VICTORY' : 'DEFEAT';
+      hud.resultTitle.style.color = playerWon ? '#41e0a4' : '#ff6b6b';
+
+      hud.resultStats = hud.resultStats || document.createElement('p');
+      hud.resultStats.id = 'result-stats';
+      hud.resultStats.innerHTML = `
+        Kills: ${playerKills}<br />
+        Enemy kills: ${enemyKills}<br />
+        RP earned: ${playerWon ? 25 + playerKills * 5 : -10}
+      `;
+
+      const panel = document.querySelector('.panel');
+      panel.innerHTML = '';
+      panel.append(hud.resultTitle, hud.resultStats);
+
+      const button = document.createElement('button');
+      button.textContent = 'PLAY AGAIN';
+      button.addEventListener('click', () => {
+        hud.overlay.classList.add('hidden');
+        restart();
+      });
+
+      panel.append(button);
+    }
+
+    function updateHUD() {
+      const minutes = Math.floor(Math.max(0, matchTime) / 60);
+      const seconds = Math.floor(Math.max(0, matchTime) % 60);
+      hud.timer.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+
+      hud.hp.style.width = `${playerHP}%`;
+      hud.ammo.style.width = `${100 - (playerState.cooldown / 0.55) * 100}%`;
+      hud.playerKills.textContent = playerKills;
+      hud.enemyKills.textContent = enemyKills;
+    }
+
+    const clock = new THREE.Clock();
+
+    renderer.setAnimationLoop(() => {
+      const delta = Math.min(clock.getDelta(), 0.05);
+
+      if (running) {
+        matchTime -= delta;
+
+        if (matchTime <= 0) {
+          endMatch(playerKills > enemyKills);
+        }
+
+        updatePlayer(delta);
+        updateEnemies(delta);
+        updateBullets(delta);
+      }
+
+      updateHUD();
+
+      const focus = player.position.clone();
+      camera.position.set(
+        focus.x,
+        focus.y + 16,
+        focus.z + 13
+      );
+      camera.lookAt(focus.x, 0, focus.z - 2);
+
+      renderer.render(scene, camera);
+    });
+
+    buildArena();
+  </script>
+</body>
+</html>
